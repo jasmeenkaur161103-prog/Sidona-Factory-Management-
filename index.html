@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sidona Business Management System</title>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f5f7f4;--card:#fff;--ink:#1f2a22;--mute:#5d6b60;--line:#dbe2da;--cane:#1f5a3a;--gur:#a85d12;--bad:#a82a22}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#121814;--card:#1b231d;--ink:#e8eee8;--mute:#a3b1a6;--line:#303c33;--cane:#7cc79a;--gur:#e5a04e;--bad:#ff8f84}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Alegreya Sans',system-ui,sans-serif}
+header,main,footer{max-width:1000px;margin:auto;padding:16px}
+h1{margin:0;color:var(--cane);font-size:1.8rem;font-weight:800}
+h2{margin:0 0 12px;font-size:1.35rem}h3{margin:24px 0 8px}
+p{color:var(--mute);margin:4px 0 12px}
+nav{display:flex;gap:6px;overflow-x:auto;padding:8px 16px;max-width:1000px;margin:auto;position:sticky;top:0;background:var(--bg)}
+button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px 12px}
+button{cursor:pointer;white-space:nowrap}
+button.on,button.main{background:var(--cane);border-color:var(--cane);color:var(--card);font-weight:800}
+:focus-visible{outline:3px solid var(--gur)}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;background:var(--card);padding:16px;border:1px solid var(--line);border-radius:8px}
+label{display:grid;gap:4px;font-size:.95rem}form button{align-self:end}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px}
+.stats div{background:var(--card);border-left:5px solid var(--gur);border-radius:6px;padding:12px}
+.stats b{display:block;font-size:1.5rem}
+.wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;background:var(--card)}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.bad{color:var(--bad);font-weight:800}
+.bar{height:10px;background:var(--gur);border-radius:4px}
+#msg{min-height:1.5em;font-weight:800;color:var(--gur)}
+.tools{display:flex;flex-wrap:wrap;gap:8px}
+footer{color:var(--mute);border-top:1px solid var(--line);margin-top:24px}
+</style>
+</head>
+<body>
+<header><h1>Sidona Business Management System</h1><p>Operations and finance for Sidona Industries Private Limited</p></header>
+<nav id="nav"></nav>
+<main><div id="msg" role="status"></div><div id="view"></div></main>
+<footer>Student project prototype. Sample records are hypothetical. Records stay in this browser, so download a backup regularly.</footer>
+<script>
+const KEY='sidona_v2';
+const PRODUCTS=['Jaggery Powder','Pesi Gur','Haldi Gur','Masala Gur','Cube Gur','Peanut Gur','Dry Fruit Gur'];
+const COSTS=['Raw Material','Employee Salary','Electricity','Transportation','Packaging','Maintenance','Other'];
+const empty=()=>({production:[],materials:[],sales:[],history:[],money:[],budget:[],payments:[],gst:[]});
+let db=empty(),tab='Dashboard';
+try{db={...db,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch(e){}
+let first=false;try{first=!localStorage.getItem(KEY)}catch(e){first=true}
+
+// [key, label, type or options]
+const F={
+production:[['date','Date','date'],['product','Product',PRODUCTS],['qty','Quantity produced (kg)','number']],
+materials:[['date','Date','date'],['material','Material',['Sugarcane','Packaging Material','Other']],['source','Source',["Company's Own Farm",'Nearby Farmers','Other Suppliers']],['name','Supplier or farmer','text'],['qty','Quantity (kg)','number'],['cost','Total cost (₹)','zero']],
+sales:[['date','Date','date'],['name','Customer','text'],['product','Product',PRODUCTS],['qty','Quantity sold (kg)','number'],['amount','Sale amount before GST (₹)','number'],['gst','GST amount (₹)','zero']],
+history:[['month','Month','month'],['product','Product',PRODUCTS],['qty','Sales (kg)','number']],
+money:[['date','Date','date'],['type','Type',['Expense','Income']],['category','Category',['Employee Salary','Electricity','Transportation','Maintenance','Other']],['name','Description','text'],['amount','Amount (₹)','number']],
+budget:[['month','Month','month'],['category','Category',COSTS],['amount','Budget (₹)','number']],
+payments:[['date','Date','date'],['type','Type',['Supplier Payment','Customer Receivable']],['name','Person or business','text'],['amount','Amount (₹)','number'],['status','Status',['Pending','Paid','Received']],['note','Reference','optional']],
+gst:[['date','Date','date'],['type','Type',['Purchase GST','Sales GST (not in Sales)']],['invoice','Invoice number','text'],['name','Party','text'],['amount','GST amount (₹)','zero']]
+};
+const TABS={Dashboard:[],Production:['production'],Materials:['materials'],Sales:['sales'],Inventory:[],Forecast:['history'],Finance:['money'],Budget:['budget'],Payments:['payments'],GST:['gst'],Data:[]};
+
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const inr=n=>'₹'+n.toLocaleString('en-IN',{maximumFractionDigits:2});
+const kg=n=>+n.toFixed(2)+' kg';
+const sum=(a,k)=>a.reduce((t,x)=>t+(+x[k]||0),0);
+const stock=p=>+(sum(db.production.filter(x=>x.product===p),'qty')-sum(db.sales.filter(x=>x.product===p),'qty')).toFixed(3);
+// Sales and purchases flow into finance automatically
+const ledger=()=>[
+ ...db.sales.map(s=>({date:s.date,type:'Income',category:'Product Sales',name:s.name,amount:+s.amount})),
+ ...db.materials.filter(m=>+m.cost).map(m=>({date:m.date,type:'Expense',category:m.material==='Packaging Material'?'Packaging':'Raw Material',name:m.name,amount:+m.cost})),
+ ...db.money].sort((a,b)=>b.date.localeCompare(a.date));
+const total=t=>sum(ledger().filter(x=>x.type===t),'amount');
+const say=t=>$('#msg').textContent=t;
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db));return true}catch(e){say('Could not save in this browser. Download a backup now.');return false}};
+
+const table=(heads,rows)=>rows.length?`<div class="wrap"><table><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>`:'<p>No records yet. Add one above, or load sample data from the Data tab.</p>';
+const stats=a=>`<div class="stats">${a.map(([l,v])=>`<div>${l}<b>${v}</b></div>`).join('')}</div>`;
+
+function form(m){
+ return `<form data-m="${m}">${F[m].map(([k,l,t])=>`<label>${l}${Array.isArray(t)?`<select name="${k}">${t.map(o=>`<option>${esc(o)}</option>`).join('')}</select>`:t==='number'?`<input name="${k}" type="number" min="0.01" step="0.01" required>`:t==='zero'?`<input name="${k}" type="number" min="0" step="0.01" value="0" required>`:`<input name="${k}" type="${t==='optional'?'text':t}" ${t==='optional'?'':'required'}>`}</label>`).join('')}<button class="main">Save</button></form>`;
+}
+const records=m=>table([...F[m].map(f=>f[1]),''],db[m].map((r,i)=>[...F[m].map(f=>esc(r[f[0]])),`<button data-del="${m}" data-i="${i}">Delete</button>`]).reverse());
+
+function forecast(){
+ return table(['Product','Months used','Next month estimate'],PRODUCTS.map(p=>{
+  const months={};
+  db.history.filter(x=>x.product===p).forEach(x=>months[x.month]=(months[x.month]||0)+ +x.qty);
+  const live={};
+  db.sales.filter(x=>x.product===p).forEach(x=>{const k=x.date.slice(0,7);live[k]=(live[k]||0)+ +x.qty});
+  Object.assign(months,live);
+  const last=Object.keys(months).sort().slice(-3);
+  return [p,last.join(', ')||'None',last.length<3?`Needs ${3-last.length} more month(s)`:kg(last.reduce((t,k)=>t+months[k],0)/3)];
+ }));
+}
+
+// Hypothetical records for demonstration
+function sample(){
+ const d=empty(),price=[70,60,90,85,80,110,250],buyers=['Sharma Traders','Gupta Kirana Store','Verma Wholesale','City Mart','Kaur Organics','Singh Sweets','Health Basket'];
+ ['2026-10','2026-11','2026-12'].forEach((m,n)=>{
+  PRODUCTS.forEach((p,i)=>{
+   const q=240-28*i+10*n,a=q*price[i];
+   d.production.push({date:m+'-02',product:p,qty:320-30*i});
+   d.sales.push({date:m+'-08',name:buyers[i],product:p,qty:q,amount:a,gst:a*5/100});
+  });
+  d.materials.push({date:m+'-01',material:'Sugarcane',source:'Nearby Farmers',name:'Harpreet Farms',qty:10000,cost:35000},{date:m+'-03',material:'Packaging Material',source:'Other Suppliers',name:'PackWell Supplies',qty:200,cost:6000});
+  [['Employee Salary',30000],['Electricity',6000],['Transportation',5000],['Maintenance',2500]].forEach(([c,a])=>{
+   d.money.push({date:m+'-10',type:'Expense',category:c,name:c+' (monthly)',amount:a});
+   d.budget.push({month:m,category:c,amount:c==='Electricity'?5500:a+1000});
+  });
+  d.budget.push({month:m,category:'Raw Material',amount:38000},{month:m,category:'Packaging',amount:6500});
+  d.gst.push({date:m+'-03',type:'Purchase GST',invoice:'PW-10'+(n+1),name:'PackWell Supplies',amount:1080});
+ });
+ d.sales.push({date:'2026-12-11',name:'Health Basket',product:'Dry Fruit Gur',qty:150,amount:37500,gst:1875});
+ d.history=[{month:'2026-08',product:PRODUCTS[0],qty:210},{month:'2026-09',product:PRODUCTS[0],qty:225}];
+ d.payments=[{date:'2026-12-01',type:'Supplier Payment',name:'Harpreet Farms',amount:35000,status:'Pending',note:'Sugarcane, December'},{date:'2026-12-08',type:'Customer Receivable',name:'Verma Wholesale',amount:17388,status:'Pending',note:'December invoice'},{date:'2026-11-15',type:'Supplier Payment',name:'PackWell Supplies',amount:6000,status:'Paid',note:'PW-102'},{date:'2026-11-20',type:'Customer Receivable',name:'City Mart',amount:14000,status:'Received',note:'Part payment'}];
+ return d;
+}
+
+function render(){
+ $('#nav').innerHTML=Object.keys(TABS).map(t=>`<button data-tab="${t}" class="${t===tab?'on':''}">${t}</button>`).join('');
+ const inc=total('Income'),exp=total('Expense'),net=inc-exp;
+ const pend=t=>sum(db.payments.filter(x=>x.status==='Pending'&&x.type===t),'amount');
+ let h=`<h2>${tab}</h2>`;
+ h+=TABS[tab].map(m=>form(m)+'<h3>Records</h3>'+records(m)).join('');
+ if(tab==='Dashboard'){
+  const max=Math.max(1,...PRODUCTS.map(stock));
+  h+=stats([['Total production',kg(sum(db.production,'qty'))],['Sugarcane received',kg(sum(db.materials.filter(x=>x.material==='Sugarcane'),'qty'))],['Finished stock',kg(PRODUCTS.reduce((t,p)=>t+stock(p),0))],['Sales before GST',inr(sum(db.sales,'amount'))],['Total expenses',inr(exp)],[net<0?'Loss':'Profit',inr(Math.abs(net))],['We owe suppliers',inr(pend('Supplier Payment'))],['Customers owe us',inr(pend('Customer Receivable'))]]);
+  h+='<h3>Stock by product</h3>'+PRODUCTS.map(p=>`<div>${p}: ${kg(stock(p))}<div class="bar" style="width:${Math.max(0,stock(p))/max*100}%"></div></div>`).join('');
+ }
+ if(tab==='Inventory')h+=table(['Product','Available','Status'],PRODUCTS.map(p=>[p,kg(stock(p)),stock(p)<=0?'<span class="bad">Out of stock</span>':stock(p)<50?'<span class="bad">Low (under 50 kg)</span>':'In stock']));
+ if(tab==='Forecast')h+='<h3>Estimated demand</h3><p>Average of the latest three months with sales. Recorded sales replace a manual entry for the same month.</p>'+forecast();
+ if(tab==='Finance')h+=stats([['Income',inr(inc)],['Expenses',inr(exp)],['Net result',inr(net)]])+'<p>Sales and material costs appear here automatically. Do not enter them again.</p>'+table(['Date','Type','Category','Description','Amount'],ledger().map(x=>[x.date,x.type,x.category,esc(x.name),inr(+x.amount)]));
+ if(tab==='Budget')h+='<h3>Budget against actual</h3>'+table(['Month','Category','Budget','Actual','Remaining'],Object.entries(db.budget.reduce((o,b)=>{const k=b.month+'|'+b.category;o[k]=(o[k]||0)+ +b.amount;return o},{})).map(([k,b])=>{const [m,c]=k.split('|');const a=sum(ledger().filter(x=>x.type==='Expense'&&x.category===c&&x.date.startsWith(m)),'amount');return [m,c,inr(b),inr(a),`<span class="${a>b?'bad':''}">${inr(b-a)}</span>`]}));
+ if(tab==='GST'){const out=sum(db.sales,'gst')+sum(db.gst.filter(x=>x.type!=='Purchase GST'),'amount'),inp=sum(db.gst.filter(x=>x.type==='Purchase GST'),'amount');h+=stats([['GST on sales',inr(out)],['GST on purchases',inr(inp)]])+'<p>For record keeping only. This does not calculate tax liability or file returns.</p>'}
+ if(tab==='Data')h+=`<p>Back up before clearing data or changing devices.</p><div class="tools"><button data-do="sample" class="main">Load sample data</button><button data-do="csv">Download CSV</button><button data-do="json">Download backup</button><label>Restore backup<input type="file" id="restore" accept=".json"></label><button data-do="clear" class="bad">Clear all data</button></div>`;
+ $('#view').innerHTML=h;
+}
+
+function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click()}
+const cell=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+
+document.addEventListener('submit',e=>{
+ e.preventDefault();
+ const m=e.target.dataset.m,r=Object.fromEntries(new FormData(e.target));
+ if(m==='sales'&&+r.qty>stock(r.product))return say(`Not saved. Only ${kg(stock(r.product))} of ${r.product} is in stock.`);
+ db[m].push(r);
+ const ok=save();render();if(ok)say('Saved.');
+});
+
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ const d=b.dataset;
+ if(d.tab){tab=d.tab;say('');return render()}
+ // destructive actions need a second click
+ if((d.del||d.do==='clear')&&!d.sure){d.sure=1;b.textContent='Click again to confirm';return}
+ if(d.del){
+  const r=db[d.del][d.i];
+  if(d.del==='production'&&stock(r.product)<+r.qty)return say('Cannot delete: this stock has already been sold. Delete the sale first.');
+  db[d.del].splice(d.i,1);save();render();say('Deleted.');
+ }
+ if(d.do==='clear'){db=empty();save();render();say('All data cleared.')}
+ if(d.do==='sample'){
+  if(Object.values(db).some(a=>a.length))return say('Clear existing data first, so sample and real records do not mix.');
+  db=sample();
+  save();render();say('Sample data loaded. These figures are made up.');
+ }
+ if(d.do==='json')download('sidona-backup.json',JSON.stringify(db),'application/json');
+ if(d.do==='csv')download('sidona-records.csv','\ufeff'+Object.keys(F).map(m=>[[m.toUpperCase()],F[m].map(f=>f[1]),...db[m].map(r=>F[m].map(f=>r[f[0]]))].map(r=>r.map(cell).join(',')).join('\n')).join('\n\n'),'text/csv');
+});
+
+document.addEventListener('change',async e=>{
+ if(e.target.id!=='restore')return;
+ try{
+  const x=JSON.parse(await e.target.files[0].text());
+  if(!Object.keys(F).every(k=>Array.isArray(x[k])))throw 0;
+  db=x;save();render();say('Backup restored.');
+ }catch(err){say('That file is not a Sidona backup.')}
+});
+if(first)db=sample();
+render();
+if(first){save();say('Showing hypothetical records. Clear them in the Data tab before entering real ones.')}
+</script>
+</body>
+</html>
